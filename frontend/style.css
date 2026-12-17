@@ -1,0 +1,69 @@
+@import url('https://fonts.googleapis.com/css2?family=Roboto:ital,wght@0,100..900;1,100..900&display=swap');
+
+*{
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    font-family: 'Roboto', Verdana, Geneva, Tahoma, sans-serif
+}
+
+.bah-tech-logo{
+    height: 50px;
+}
+
+header{
+    height: 12vh;
+    width: auto;
+    background-color: rgb(255, 147, 147);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+}
+
+main{
+    height: calc(100vh - 12vh);
+    width: auto;
+    background-color: rgb(159, 255, 255);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+}
+
+section{
+    height: 575px;
+    width: 900px;
+    background-color: rgb(209, 160, 255);
+    display: flex;
+    flex-direction: column;
+}
+
+.field-container{
+    height: 100px;
+    width: 350px;
+    background-color: aquamarine;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: start;
+}
+
+.filter-bar{
+    display: flex;
+    height: auto;
+    width: 860px;
+    justify-content: space-around;
+    align-items: center;
+    margin: 20px;
+}
+
+#btn-search{
+    height: 50px;
+    width: 70px;
+}
+
+.table-container{
+    background-color: blanchedalmond;
+    margin: 20px;
+    width: 860px;
+    height: 400px;
+}   
