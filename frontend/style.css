@@ -239,3 +239,106 @@ main {
     .col-acoes { justify-content: flex-end !important; }
     .col-acoes::before { content: none !important; }
 }
+
+
+/* ======================== ANIMACAO DE ENTRADA ======================== */
+
+/* tela azul que cobre tudo enquanto o logo aparece */
+.intro {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    background-color: var(--cor);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    animation: introSobe 0.8s cubic-bezier(0.77, 0, 0.18, 1) 1.7s forwards;
+}
+
+.intro-logo {
+    height: 90px;
+    max-width: 80vw;
+    color: #fff;
+}
+
+/* o raio cai de cima e da um quiquezinho */
+.intro-raio {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: raioEntra 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) 0.2s both;
+}
+
+/* o retangulo do clipPath cresce da esquerda pra direita e vai mostrando o texto */
+.intro-wipe {
+    transform-box: fill-box;
+    transform-origin: left;
+    animation: textoAparece 0.9s cubic-bezier(0.77, 0, 0.18, 1) 0.6s both;
+}
+
+/* depois que a intro sobe, o card aparece subindo devagar */
+.card {
+    animation: cardSobe 0.8s ease-out 2.1s both;
+}
+
+/* cada linha da tabela entra um pouquinho depois da outra */
+.tabela-clientes tbody tr {
+    animation: linhaEntra 0.4s ease-out both;
+}
+.tabela-clientes tbody tr:nth-child(2) { animation-delay: 0.05s; }
+.tabela-clientes tbody tr:nth-child(3) { animation-delay: 0.1s; }
+.tabela-clientes tbody tr:nth-child(4) { animation-delay: 0.15s; }
+.tabela-clientes tbody tr:nth-child(5) { animation-delay: 0.2s; }
+.tabela-clientes tbody tr:nth-child(6) { animation-delay: 0.25s; }
+.tabela-clientes tbody tr:nth-child(n+7) { animation-delay: 0.3s; }
+
+@keyframes raioEntra {
+    from {
+        opacity: 0;
+        transform: translateY(-60px) scale(0.6);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+@keyframes textoAparece {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+}
+
+@keyframes introSobe {
+    to {
+        transform: translateY(-100%);
+        visibility: hidden; /* some de vez e nao bloqueia os cliques */
+    }
+}
+
+@keyframes cardSobe {
+    from {
+        opacity: 0;
+        transform: translateY(40px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes linhaEntra {
+    from {
+        opacity: 0;
+        transform: translateY(8px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+/* quem desligou animacoes no sistema nao ve a intro */
+@media (prefers-reduced-motion: reduce) {
+    .intro { display: none; }
+    .card,
+    .tabela-clientes tbody tr { animation: none; }
+}
