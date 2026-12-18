@@ -1,247 +1,470 @@
-// ================== CONFIG ==================
-// Quando a API estiver pronta, troca USAR_API para true e ajusta a URL.
-const USAR_API = false;
-const API_URL = 'http://localhost:3000/clientes';
+import {
+  GETClientes,
+  POSTCliente,
+  PUTCliente,
+  PATCHInativarCliente,
+} from "./clienteApiScript.js";
 
-// ================== CAMADA DE DADOS ==================
-// Todas as telas falam só com esse objeto. Assim trocar localStorage pela API
-// não muda nada no resto do código.
-const repo = USAR_API ? {
-    async listar(filtros) {
-        const params = new URLSearchParams();
-        if (filtros.nome) params.set('nome', filtros.nome);
-        if (filtros.cpf) params.set('cpf', filtros.cpf);
-        if (filtros.inativos) params.set('inativos', 'true');
-        return req(`${API_URL}?${params}`);
-    },
-    criar: (c) => req(API_URL, 'POST', c),
-    atualizar: (id, c) => req(`${API_URL}/${id}`, 'PUT', c),
-    inativar: (id) => req(`${API_URL}/${id}/inativar`, 'PATCH'),
-} : {
-    // versão local (localStorage) para testar o front sem backend
-    _ler: () => JSON.parse(localStorage.getItem('clientes') || '[]'),
-    _salvar: (lista) => localStorage.setItem('clientes', JSON.stringify(lista)),
-    async listar(filtros) {
-        return this._ler().filter(c =>
-            (filtros.inativos || c.ativo) &&
-            (!filtros.nome || c.nome.toLowerCase().includes(filtros.nome.toLowerCase())) &&
-            (!filtros.cpf || c.cpf.includes(filtros.cpf))
-        );
-    },
-    async criar(c) {
-        const lista = this._ler();
-        if (lista.some(x => x.cpf === c.cpf)) throw new Error('Já existe um cliente com esse CPF.');
-        const novo = { ...c, id: Date.now(), ativo: true };
-        lista.push(novo);
-        this._salvar(lista);
-        return novo;
-    },
-    async atualizar(id, c) {
-        const lista = this._ler();
-        if (lista.some(x => x.cpf === c.cpf && x.id !== id)) throw new Error('Já existe um cliente com esse CPF.');
-        this._salvar(lista.map(x => x.id === id ? { ...x, ...c } : x));
-    },
-    async inativar(id) {
-        this._salvar(this._ler().map(x => x.id === id ? { ...x, ativo: false } : x));
-    },
-};
+// Guarda a lista que esta aparecendo na tela, pra achar o cliente quando clicar em Editar
+let clientesNaTela = [];
 
-async function req(url, method = 'GET', body) {
-    const res = await fetch(url, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: body ? JSON.stringify(body) : undefined,
+const modal = document.querySelector("#modal-cliente");
+const formCliente = document.querySelector("#form-cliente");
+
+document.addEventListener("DOMContentLoaded", async function () {
+  adicionarEventosDosBotoes();
+  adicionarMascarasNosInputs();
+  adicionarEventoBuscarCep();
+  await carregarClientes();
+});
+
+// ======================== FUNCOES DE AJUDA ========================
+
+// Tira tudo que nao for numero. Ex: "123.456.789-09" vira "12345678909"
+function deixarSoNumeros(texto) {
+  const numeros = "0123456789";
+  let resultado = "";
+  for (let i = 0; i < texto.length; i++) {
+    if (numeros.includes(texto[i])) {
+      resultado = resultado + texto[i];
+    }
+  }
+  return resultado;
+}
+
+// 12345678909 -> 123.456.789-09
+function formatarCpf(cpf) {
+  cpf = deixarSoNumeros(cpf).slice(0, 11);
+  let resultado = "";
+  for (let i = 0; i < cpf.length; i++) {
+    if (i === 3 || i === 6) {
+      resultado = resultado + ".";
+    }
+    if (i === 9) {
+      resultado = resultado + "-";
+    }
+    resultado = resultado + cpf[i];
+  }
+  return resultado;
+}
+
+// 51999998888 -> (51) 99999-8888   |   5133334444 -> (51) 3333-4444
+function formatarTelefone(telefone) {
+  telefone = deixarSoNumeros(telefone).slice(0, 11);
+
+  const ddd = telefone.slice(0, 2);
+  let resto = telefone.slice(2);
+
+  // celular tem 9 digitos depois do DDD, fixo tem 8
+  let posicaoTraco = 4;
+  if (telefone.length === 11) {
+    posicaoTraco = 5;
+  }
+
+  if (telefone.length <= 2) {
+    return ddd;
+  }
+  if (resto.length > posicaoTraco) {
+    resto = resto.slice(0, posicaoTraco) + "-" + resto.slice(posicaoTraco);
+  }
+  return `(${ddd}) ${resto}`;
+}
+
+// 96810000 -> 96810-000
+function formatarCep(cep) {
+  cep = deixarSoNumeros(cep).slice(0, 8);
+  if (cep.length > 5) {
+    return cep.slice(0, 5) + "-" + cep.slice(5);
+  }
+  return cep;
+}
+
+// Confere os 2 digitos verificadores do CPF (a conta oficial da Receita)
+function cpfEhValido(cpf) {
+  cpf = deixarSoNumeros(cpf);
+
+  if (cpf.length !== 11) {
+    return false;
+  }
+
+  // CPF com todos os numeros iguais (111.111.111-11) passa na conta, mas nao vale
+  let todosIguais = true;
+  for (let i = 1; i < 11; i++) {
+    if (cpf[i] !== cpf[0]) {
+      todosIguais = false;
+    }
+  }
+  if (todosIguais) {
+    return false;
+  }
+
+  // Primeiro digito: multiplica os 9 primeiros por 10, 9, 8 ... 2
+  let soma = 0;
+  for (let i = 0; i < 9; i++) {
+    soma = soma + Number(cpf[i]) * (10 - i);
+  }
+  let primeiroDigito = (soma * 10) % 11;
+  if (primeiroDigito === 10) {
+    primeiroDigito = 0;
+  }
+  if (primeiroDigito !== Number(cpf[9])) {
+    return false;
+  }
+
+  // Segundo digito: multiplica os 10 primeiros por 11, 10, 9 ... 2
+  soma = 0;
+  for (let i = 0; i < 10; i++) {
+    soma = soma + Number(cpf[i]) * (11 - i);
+  }
+  let segundoDigito = (soma * 10) % 11;
+  if (segundoDigito === 10) {
+    segundoDigito = 0;
+  }
+  if (segundoDigito !== Number(cpf[10])) {
+    return false;
+  }
+
+  return true;
+}
+
+// Evita que alguem cadastre um nome tipo <script> e quebre a tabela
+function limparTextoHtml(texto) {
+  if (!texto) {
+    return "";
+  }
+  return String(texto)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+// Junta os campos do endereco numa frase so
+function montarEnderecoCompleto(cliente) {
+  let endereco = `${cliente.endereco}, ${cliente.numero}`;
+  if (cliente.complemento) {
+    endereco = endereco + `, ${cliente.complemento}`;
+  }
+  endereco = endereco + ` - ${cliente.bairro}, ${cliente.cidade}/${cliente.estado}`;
+  return endereco;
+}
+
+// ======================== LISTAGEM ========================
+
+// Pega os filtros da tela, busca na API e monta a tabela
+async function carregarClientes() {
+  const nome = document.querySelector("#filtro-nome").value.trim();
+  const cpf = deixarSoNumeros(document.querySelector("#filtro-cpf").value);
+  const mostrarInativos = document.querySelector("#mostrar-inativos").checked;
+
+  try {
+    clientesNaTela = await GETClientes(nome, cpf, mostrarInativos);
+    montarTabelaClientes(clientesNaTela);
+  } catch (error) {
+    console.log(error);
+    alert(error.message);
+  }
+}
+
+// Coloca cada cliente como uma linha na tabela
+function montarTabelaClientes(clientes = []) {
+  const tbody = document.querySelector("#lista-clientes");
+  const mensagemVazio = document.querySelector("#msg-vazio");
+
+  tbody.innerHTML = "";
+  mensagemVazio.hidden = clientes.length > 0;
+
+  clientes.forEach((cliente) => {
+    let classeLinha = "";
+    let etiquetaInativo = "";
+    let botaoInativar = `<button class="btn btn-sm" data-acao="inativar" data-id="${cliente.id}">⛔ Inativar</button>`;
+
+    if (!cliente.ativo) {
+      classeLinha = "inativo";
+      etiquetaInativo = `<span class="badge">inativo</span>`;
+      botaoInativar = ""; // cliente ja inativo nao precisa do botao
+    }
+
+    tbody.insertAdjacentHTML(
+      "beforeend",
+      `
+      <tr class="${classeLinha}">
+        <td data-label="Nome">${limparTextoHtml(cliente.nome)} ${etiquetaInativo}</td>
+        <td data-label="CPF">${formatarCpf(cliente.cpf)}</td>
+        <td data-label="Telefone">${formatarTelefone(cliente.telefone)}</td>
+        <td data-label="Endereço">${limparTextoHtml(montarEnderecoCompleto(cliente))}</td>
+        <td class="col-acoes">
+          <button class="btn btn-sm" data-acao="editar" data-id="${cliente.id}">✏️ Editar</button>
+          ${botaoInativar}
+        </td>
+      </tr>
+      `
+    );
+  });
+}
+
+// Procura na lista da tela o cliente com aquele id
+function acharClientePeloId(idCliente) {
+  return clientesNaTela.find((cliente) => String(cliente.id) === String(idCliente));
+}
+
+async function inativarCliente(cliente) {
+  const confirmou = confirm(`Inativar o cliente ${cliente.nome}?`);
+  if (!confirmou) {
+    return;
+  }
+
+  try {
+    await PATCHInativarCliente(cliente.id);
+    await carregarClientes();
+  } catch (error) {
+    console.log(error);
+    alert(error.message);
+  }
+}
+
+// ======================== MODAL ========================
+
+// Lista dos ids dos inputs do modal (sao os mesmos nomes das colunas do banco)
+const camposDoFormulario = [
+  "nome",
+  "cpf",
+  "telefone",
+  "cep",
+  "cidade",
+  "estado",
+  "endereco",
+  "bairro",
+  "numero",
+  "complemento",
+];
+
+// Abre o modal. Se vier um cliente, e edicao e ja preenche os campos
+function abrirModalCliente(cliente = null) {
+  formCliente.reset();
+  esconderMensagemErro();
+  tirarVermelhoDosCampos();
+
+  if (cliente) {
+    document.querySelector("#modal-titulo").textContent = "Editar cliente";
+    document.querySelector("#cliente-id").value = cliente.id;
+
+    camposDoFormulario.forEach((campo) => {
+      document.querySelector(`#${campo}`).value = cliente[campo] || "";
     });
-    if (!res.ok) {
-        const erro = await res.json().catch(() => ({}));
-        throw new Error(erro.message || 'Erro ao falar com o servidor.');
+
+    // os que tem mascara precisam ser formatados
+    document.querySelector("#cpf").value = formatarCpf(cliente.cpf);
+    document.querySelector("#telefone").value = formatarTelefone(cliente.telefone);
+    document.querySelector("#cep").value = formatarCep(cliente.cep);
+  } else {
+    document.querySelector("#modal-titulo").textContent = "Novo cliente";
+    document.querySelector("#cliente-id").value = "";
+  }
+
+  modal.showModal();
+  document.querySelector("#nome").focus();
+}
+
+function mostrarMensagemErro(mensagem) {
+  const mensagemErro = document.querySelector("#msg-erro");
+  mensagemErro.textContent = mensagem;
+  mensagemErro.hidden = false;
+}
+
+function esconderMensagemErro() {
+  document.querySelector("#msg-erro").hidden = true;
+}
+
+function marcarCampoVermelho(campo) {
+  document.querySelector(`#${campo}`).classList.add("invalido");
+}
+
+function tirarVermelhoDosCampos() {
+  camposDoFormulario.forEach((campo) => {
+    document.querySelector(`#${campo}`).classList.remove("invalido");
+  });
+}
+
+// Le todos os inputs do modal e monta o objeto do cliente
+function pegarDadosDoFormulario() {
+  const cliente = {};
+  camposDoFormulario.forEach((campo) => {
+    cliente[campo] = document.querySelector(`#${campo}`).value.trim();
+  });
+
+  // pro banco vai so os numeros, sem ponto, traco e parenteses
+  cliente.cpf = deixarSoNumeros(cliente.cpf);
+  cliente.telefone = deixarSoNumeros(cliente.telefone);
+  cliente.cep = deixarSoNumeros(cliente.cep);
+  cliente.estado = cliente.estado.toUpperCase();
+
+  return cliente;
+}
+
+// Confere os campos antes de mandar pra API. Retorna a mensagem de erro, ou null se ta tudo certo
+function validarCliente(cliente) {
+  tirarVermelhoDosCampos();
+
+  let temCampoVazio = false;
+  camposDoFormulario.forEach((campo) => {
+    if (campo !== "complemento" && cliente[campo] === "") {
+      marcarCampoVermelho(campo);
+      temCampoVazio = true;
     }
-    return res.status === 204 ? null : res.json();
+  });
+  if (temCampoVazio) {
+    return "Preencha todos os campos obrigatórios.";
+  }
+
+  if (!cpfEhValido(cliente.cpf)) {
+    marcarCampoVermelho("cpf");
+    return "CPF inválido.";
+  }
+  if (cliente.telefone.length < 10) {
+    marcarCampoVermelho("telefone");
+    return "Telefone inválido.";
+  }
+  if (cliente.cep.length !== 8) {
+    marcarCampoVermelho("cep");
+    return "CEP inválido.";
+  }
+  if (cliente.estado.length !== 2) {
+    marcarCampoVermelho("estado");
+    return "Use a sigla do estado (ex.: RS).";
+  }
+
+  return null;
 }
 
-// ================== HELPERS ==================
-const $ = (sel) => document.querySelector(sel);
-const soNumeros = (v) => v.replace(/\D/g, '');
+async function salvarCliente(event) {
+  event.preventDefault(); // nao deixa o form recarregar a pagina
 
-const mascaras = {
-    cpf: (v) => soNumeros(v).slice(0, 11)
-        .replace(/(\d{3})(\d)/, '$1.$2')
-        .replace(/(\d{3})(\d)/, '$1.$2')
-        .replace(/(\d{3})(\d{1,2})$/, '$1-$2'),
-    telefone: (v) => {
-        const n = soNumeros(v).slice(0, 11);
-        if (n.length <= 10) return n.replace(/(\d{2})(\d)/, '($1) $2').replace(/(\d{4})(\d)/, '$1-$2');
-        return n.replace(/(\d{2})(\d)/, '($1) $2').replace(/(\d{5})(\d)/, '$1-$2');
-    },
-    cep: (v) => soNumeros(v).slice(0, 8).replace(/(\d{5})(\d)/, '$1-$2'),
-};
+  const cliente = pegarDadosDoFormulario();
+  const erro = validarCliente(cliente);
+  if (erro) {
+    mostrarMensagemErro(erro);
+    return;
+  }
 
-function cpfValido(cpf) {
-    cpf = soNumeros(cpf);
-    if (cpf.length !== 11 || /^(\d)\1+$/.test(cpf)) return false;
-    for (let t = 9; t < 11; t++) {
-        let soma = 0;
-        for (let i = 0; i < t; i++) soma += cpf[i] * (t + 1 - i);
-        if (((soma * 10) % 11) % 10 !== Number(cpf[t])) return false;
+  const idCliente = document.querySelector("#cliente-id").value;
+
+  try {
+    if (idCliente) {
+      await PUTCliente(idCliente, cliente);
+    } else {
+      await POSTCliente(cliente);
     }
-    return true;
+    modal.close();
+    await carregarClientes();
+  } catch (error) {
+    console.log(error);
+    mostrarMensagemErro(error.message); // ex: "Já existe um cliente com esse CPF."
+  }
 }
 
-function escapar(txt = '') {
-    return String(txt).replace(/[&<>"']/g, ch =>
-        ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
-}
+// ======================== CEP (ViaCEP) ========================
 
-function enderecoCompleto(c) {
-    const comp = c.complemento ? `, ${c.complemento}` : '';
-    return `${c.endereco}, ${c.numero}${comp} - ${c.bairro}, ${c.cidade}/${c.estado}`;
-}
+// Quando o CEP tiver 8 numeros, busca no ViaCEP e preenche cidade, estado, rua e bairro
+function adicionarEventoBuscarCep() {
+  const inputCep = document.querySelector("#cep");
 
-// ================== LISTAGEM ==================
-let clientesAtuais = [];
+  inputCep.addEventListener("input", async () => {
+    const cep = deixarSoNumeros(inputCep.value);
+    if (cep.length !== 8) {
+      return;
+    }
 
-async function carregar() {
-    const filtros = {
-        nome: $('#filtro-nome').value.trim(),
-        cpf: soNumeros($('#filtro-cpf').value),
-        inativos: $('#mostrar-inativos').checked,
-    };
     try {
-        clientesAtuais = await repo.listar(filtros);
-        renderizar();
-    } catch (e) {
-        alert(e.message);
+      const response = await fetch(`https://viacep.com.br/ws/${cep}/json/`);
+      const endereco = await response.json();
+
+      if (endereco.erro) {
+        mostrarMensagemErro("CEP não encontrado.");
+        return;
+      }
+
+      esconderMensagemErro();
+      document.querySelector("#cidade").value = endereco.localidade;
+      document.querySelector("#estado").value = endereco.uf;
+      if (endereco.logradouro) {
+        document.querySelector("#endereco").value = endereco.logradouro;
+      }
+      if (endereco.bairro) {
+        document.querySelector("#bairro").value = endereco.bairro;
+      }
+      document.querySelector("#numero").focus();
+    } catch (error) {
+      // se o ViaCEP cair, o usuario so preenche na mao
+      console.log(error, "Erro ao buscar o CEP");
     }
+  });
 }
 
-function renderizar() {
-    const tbody = $('#lista-clientes');
-    $('#msg-vazio').hidden = clientesAtuais.length > 0;
+// ======================== EVENTOS ========================
 
-    tbody.innerHTML = clientesAtuais.map(c => `
-        <tr class="${c.ativo ? '' : 'inativo'}">
-            <td data-label="Nome">${escapar(c.nome)}${c.ativo ? '' : '<span class="badge">inativo</span>'}</td>
-            <td data-label="CPF">${mascaras.cpf(c.cpf)}</td>
-            <td data-label="Telefone">${mascaras.telefone(c.telefone)}</td>
-            <td data-label="Endereço">${escapar(enderecoCompleto(c))}</td>
-            <td class="col-acoes">
-                <button class="btn btn-sm" data-acao="editar" data-id="${c.id}" aria-label="Editar">✏️ Editar</button>
-                ${c.ativo ? `<button class="btn btn-sm" data-acao="inativar" data-id="${c.id}" aria-label="Inativar">⛔ Inativar</button>` : ''}
-            </td>
-        </tr>
-    `).join('');
+// Enquanto a pessoa digita, ja vai colocando os pontos e tracos
+function adicionarMascarasNosInputs() {
+  const inputCpf = document.querySelector("#cpf");
+  const inputTelefone = document.querySelector("#telefone");
+  const inputCep = document.querySelector("#cep");
+  const inputEstado = document.querySelector("#estado");
+  const inputFiltroCpf = document.querySelector("#filtro-cpf");
+
+  inputCpf.addEventListener("input", () => {
+    inputCpf.value = formatarCpf(inputCpf.value);
+  });
+  inputTelefone.addEventListener("input", () => {
+    inputTelefone.value = formatarTelefone(inputTelefone.value);
+  });
+  inputCep.addEventListener("input", () => {
+    inputCep.value = formatarCep(inputCep.value);
+  });
+  inputEstado.addEventListener("input", () => {
+    inputEstado.value = inputEstado.value.toUpperCase();
+  });
+  inputFiltroCpf.addEventListener("input", () => {
+    inputFiltroCpf.value = formatarCpf(inputFiltroCpf.value);
+  });
 }
 
-$('#lista-clientes').addEventListener('click', async (e) => {
-    const botao = e.target.closest('button[data-acao]');
-    if (!botao) return;
-    const cliente = clientesAtuais.find(c => String(c.id) === botao.dataset.id);
+function adicionarEventosDosBotoes() {
+  // botao + Cliente
+  document.querySelector("#btn-novo").addEventListener("click", () => {
+    abrirModalCliente();
+  });
 
-    if (botao.dataset.acao === 'editar') abrirModal(cliente);
+  // botao Cancelar do modal
+  document.querySelector("#btn-cancelar").addEventListener("click", () => {
+    modal.close();
+  });
 
-    if (botao.dataset.acao === 'inativar' && confirm(`Inativar o cliente ${cliente.nome}?`)) {
-        try {
-            await repo.inativar(cliente.id);
-            carregar();
-        } catch (err) {
-            alert(err.message);
-        }
+  // botao Salvar do modal
+  formCliente.addEventListener("submit", salvarCliente);
+
+  // botao da lupa (pesquisar)
+  document.querySelector("#form-filtro").addEventListener("submit", (event) => {
+    event.preventDefault();
+    carregarClientes();
+  });
+
+  // checkbox de mostrar inativos
+  document.querySelector("#mostrar-inativos").addEventListener("change", carregarClientes);
+
+  // Os botoes Editar e Inativar sao criados depois, entao o clique fica na tabela
+  document.querySelector("#lista-clientes").addEventListener("click", (event) => {
+    const botao = event.target.closest("button");
+    if (!botao) {
+      return;
     }
-});
 
-$('#form-filtro').addEventListener('submit', (e) => { e.preventDefault(); carregar(); });
-$('#mostrar-inativos').addEventListener('change', carregar);
+    const cliente = acharClientePeloId(botao.dataset.id);
 
-// ================== MODAL ==================
-const modal = $('#modal-cliente');
-const form = $('#form-cliente');
-const CAMPOS = ['nome', 'cpf', 'telefone', 'cep', 'cidade', 'estado', 'endereco', 'bairro', 'numero', 'complemento'];
-
-function abrirModal(cliente = null) {
-    form.reset();
-    $('#msg-erro').hidden = true;
-    form.querySelectorAll('.invalido').forEach(el => el.classList.remove('invalido'));
-
-    $('#modal-titulo').textContent = cliente ? 'Editar cliente' : 'Novo cliente';
-    $('#cliente-id').value = cliente ? cliente.id : '';
-
-    if (cliente) {
-        CAMPOS.forEach(campo => {
-            const valor = cliente[campo] || '';
-            $(`#${campo}`).value = mascaras[campo] ? mascaras[campo](valor) : valor;
-        });
+    if (botao.dataset.acao === "editar") {
+      abrirModalCliente(cliente);
     }
-    modal.showModal();
-    $('#nome').focus();
+    if (botao.dataset.acao === "inativar") {
+      inativarCliente(cliente);
+    }
+  });
 }
-
-$('#btn-novo').addEventListener('click', () => abrirModal());
-$('#btn-cancelar').addEventListener('click', () => modal.close());
-
-// máscaras enquanto digita
-['cpf', 'telefone', 'cep'].forEach(campo => {
-    $(`#${campo}`).addEventListener('input', (e) => { e.target.value = mascaras[campo](e.target.value); });
-});
-$('#filtro-cpf').addEventListener('input', (e) => { e.target.value = mascaras.cpf(e.target.value); });
-$('#estado').addEventListener('input', (e) => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z]/g, ''); });
-
-// diferencial: CEP preenche endereço via ViaCEP
-$('#cep').addEventListener('input', async (e) => {
-    const cep = soNumeros(e.target.value);
-    if (cep.length !== 8) return;
-    try {
-        const res = await fetch(`https://viacep.com.br/ws/${cep}/json/`);
-        const dados = await res.json();
-        if (dados.erro) return mostrarErro('CEP não encontrado.');
-        $('#msg-erro').hidden = true;
-        $('#cidade').value = dados.localidade || '';
-        $('#estado').value = dados.uf || '';
-        if (dados.logradouro) $('#endereco').value = dados.logradouro;
-        if (dados.bairro) $('#bairro').value = dados.bairro;
-        $('#numero').focus();
-    } catch {
-        // sem internet ou ViaCEP fora: usuário preenche na mão
-    }
-});
-
-function mostrarErro(msg) {
-    $('#msg-erro').textContent = msg;
-    $('#msg-erro').hidden = false;
-}
-
-function validar(dados) {
-    form.querySelectorAll('.invalido').forEach(el => el.classList.remove('invalido'));
-    const obrigatorios = CAMPOS.filter(c => c !== 'complemento');
-    const vazios = obrigatorios.filter(c => !dados[c]);
-    vazios.forEach(c => $(`#${c}`).classList.add('invalido'));
-
-    if (vazios.length) return 'Preencha todos os campos obrigatórios.';
-    if (!cpfValido(dados.cpf)) { $('#cpf').classList.add('invalido'); return 'CPF inválido.'; }
-    if (dados.telefone.length < 10) { $('#telefone').classList.add('invalido'); return 'Telefone inválido.'; }
-    if (dados.cep.length !== 8) { $('#cep').classList.add('invalido'); return 'CEP inválido.'; }
-    if (dados.estado.length !== 2) { $('#estado').classList.add('invalido'); return 'Use a sigla do estado (ex.: RS).'; }
-    return null;
-}
-
-form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-
-    const dados = {};
-    CAMPOS.forEach(campo => { dados[campo] = $(`#${campo}`).value.trim(); });
-    ['cpf', 'telefone', 'cep'].forEach(campo => { dados[campo] = soNumeros(dados[campo]); });
-
-    const erro = validar(dados);
-    if (erro) return mostrarErro(erro);
-
-    const id = $('#cliente-id').value;
-    try {
-        if (id) await repo.atualizar(USAR_API ? id : Number(id), dados);
-        else await repo.criar(dados);
-        modal.close();
-        carregar();
-    } catch (err) {
-        mostrarErro(err.message);
-    }
-});
-
-carregar();
